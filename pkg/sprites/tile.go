@@ -70,31 +70,45 @@ func (t Tile) EncodeBinary(bg color.ZXAttr) []byte {
 }
 
 func (t Tile) EncodeAsm(bg color.ZXAttr, b *asm.Builder) {
+	Tileset{&t}.EncodeAsm(bg, b)
+}
+
+func (tiles Tileset) EncodeAsm(bg color.ZXAttr, b *asm.Builder) {
+	bitmapLabels := make(map[[8]byte]string)
+	for _, tile := range tiles {
+		tile.encodeAsm(bg, b, bitmapLabels)
+	}
+}
+
+func (t Tile) encodeAsm(bg color.ZXAttr, b *asm.Builder, bitmapLabels map[[8]byte]string) {
 	bin := t.EncodeBinary(bg)
 
 	b.Label(t.Name)
-	cell := 0
-	var visibleCells []bool
 	for i := 0; i < len(bin); i += 9 {
 		attr := color.ZXAttr(bin[i])
 		b.DEFB("", []byte{byte(attr)})
-		visible := color.ZXAttr(attr).Invert() != attr
-		visibleCells = append(visibleCells, visible)
-		if visible {
-			b.Ref("", fmt.Sprintf(".cell_%d", cell))
+		if attr.Invert() != attr {
+			b.Ref("", fmt.Sprintf(".cell_%d", i/9))
 		} else {
 			b.DEFW("", []int{0})
 		}
-		cell++
 	}
 
-	cell = 0
 	for i := 0; i < len(bin); i += 9 {
-		if visibleCells[cell] {
-			b.Label(fmt.Sprintf(".cell_%d", cell))
-			b.DEFB("", bin[i+1:i+9])
+		attr := color.ZXAttr(bin[i])
+		if attr.Invert() == attr {
+			continue
 		}
-		cell++
+
+		label := fmt.Sprintf(".cell_%d", i/9)
+		bitmap := [8]byte(bin[i+1 : i+9])
+		if canonical, ok := bitmapLabels[bitmap]; ok {
+			b.Linef(label, "equ %s", canonical)
+			continue
+		}
+		bitmapLabels[bitmap] = t.Name + label
+		b.Label(label)
+		b.DEFB("", bitmap[:])
 	}
 }
 

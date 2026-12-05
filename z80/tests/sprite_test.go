@@ -1,24 +1,23 @@
-package z80_test
+package z80
 
 import (
-	"fmt"
 	"image/png"
 	"os"
 	"testing"
 
 	"github.com/bereal/zools/pkg/emu"
-	"github.com/koron-go/z80"
+
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func saveScreen(p string, cpu *z80.CPU) {
-	img := emu.DumpScreen(cpu.Memory, 0x4000)
-	f, _ := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0644)
-	defer f.Close()
-	err := png.Encode(f, img)
+func saveScreen(path string, speccy *emu.Speccy) error {
+	file, err := os.Create(path)
 	if err != nil {
-		fmt.Printf("%s\n", err.Error())
+		return err
 	}
+	defer file.Close()
+	return png.Encode(file, speccy.DumpScreen(0x4000))
 }
 
 func TestPutSprite(t *testing.T) {
@@ -38,8 +37,11 @@ sprites:
 		INCBIN "test_data/astronaut.bin"
 	`
 	speccy, err := run(code, 0x8000)
-	assert.NoError(t, err)
-	speccy.DumpState()
+	require.NoError(t, err)
 
-	saveScreen("test.png", speccy.CPU)
+	memory := speccy.CPU.Memory
+	assert.Equal(t, byte(0x0f), memory.Get(0x4700))
+	assert.Equal(t, byte(0x10), memory.Get(0x4020))
+	assert.Equal(t, byte(0x80), memory.Get(0x4021))
+	require.NoError(t, saveScreen("test.png", speccy))
 }

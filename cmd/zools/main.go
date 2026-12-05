@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -184,9 +185,63 @@ func encodeSprite(cmd *cobra.Command, args []string) {
 	}
 }
 
+func readTileSources(args []string) (sprites.Tileset, error) {
+	var tiles sprites.Tileset
+	for _, arg := range args {
+		switch path.Ext(arg) {
+		case ".png":
+			tile, err := sprites.ReadTilePNG(arg)
+			if err != nil {
+				return nil, err
+			}
+			tiles = append(tiles, tile)
+		case ".tsx":
+			tileset, err := sprites.ReadTSX(arg)
+			if err != nil {
+				return nil, err
+			}
+			tiles = append(tiles, tileset...)
+		default:
+			return nil, fmt.Errorf("unknown tileset file extension: %s", arg)
+		}
+	}
+	return tiles, nil
+}
+
+func encodeIndexedTiles(output string, args []string) error {
+	var indexed sprites.IndexedTiles
+	var err error
+	if len(args) == 1 && path.Ext(args[0]) == ".bin" {
+		raw, readErr := os.ReadFile(args[0])
+		if readErr != nil {
+			return readErr
+		}
+		indexed, err = sprites.IndexTiles(raw)
+	} else {
+		tiles, readErr := readTileSources(args)
+		if readErr != nil {
+			return readErr
+		}
+		indexed, err = tiles.EncodeIndexed(0)
+	}
+	if err != nil {
+		return err
+	}
+
+	encoded, err := json.Marshal(indexed)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(output, append(encoded, '\n'), 0644)
+}
+
 func encodeTile(cmd *cobra.Command, args []string) {
 	output := cmd.Flags().Lookup("output").Value.String()
 	encoding, _ := cmd.Flags().GetString("encoding")
+	if encoding == "indexed" {
+		check(encodeIndexedTiles(output, args))
+		return
+	}
 	if encoding != "asm" && encoding != "binary" {
 		log.Fatalf("Invalid encoding: %s", encoding)
 	}
@@ -195,23 +250,8 @@ func encodeTile(cmd *cobra.Command, args []string) {
 	check(err)
 	defer out.Close()
 
-	var tiles []*sprites.Tile
-
-	for _, arg := range args {
-		ext := path.Ext(arg)
-		switch ext {
-		case ".png":
-			tile, err := sprites.ReadTilePNG(arg)
-			check(err)
-			tiles = append(tiles, tile)
-		case ".tsx":
-			tileset, err := sprites.ReadTSX(arg)
-			check(err)
-			tiles = append(tiles, tileset...)
-		default:
-			log.Fatalf("Unknown tileset file extension: %s", arg)
-		}
-	}
+	tiles, err := readTileSources(args)
+	check(err)
 
 	if encoding == "asm" {
 		fmt.Fprintln(out, "tiles_table:\n\tdw empty_tile")
@@ -219,19 +259,17 @@ func encodeTile(cmd *cobra.Command, args []string) {
 			_, err = fmt.Fprintf(out, "\tdw %s\n", tile.Name)
 			check(err)
 		}
-		fmt.Fprintf(out, "empty_tile:\t.12 db 0\n")
+		_, err = fmt.Fprintln(out, "empty_tile:\t.12 db 0")
+		check(err)
+		b := asm.NewBuilder()
+		tiles.EncodeAsm(0, b)
+		check(b.Write(out))
+		return
 	}
 
 	for _, tile := range tiles {
-		switch encoding {
-		case "binary":
-			_, err = out.Write(tile.EncodeBinary(0))
-			check(err)
-		case "asm":
-			b := asm.NewBuilder()
-			tile.EncodeAsm(0, b)
-			check(b.Write(out))
-		}
+		_, err = out.Write(tile.EncodeBinary(0))
+		check(err)
 	}
 }
 
@@ -339,12 +377,14 @@ func main() {
 	splitTile.Flags().StringP("size", "s", "16x16", "Size WxH")
 
 	encodeTiles := &cobra.Command{
-		Use:  "encode-tiles file",
-		Run:  encodeTile,
-		Args: cobra.MinimumNArgs(1),
+		Use:   "encode-tiles file",
+		Short: "Encode tiles as binary, assembly, or indexed JSON",
+		Long:  "Encode PNG or TSX tile sources. Indexed JSON also accepts one .bin file of pre-encoded 16x16 tiles.",
+		Run:   encodeTile,
+		Args:  cobra.MinimumNArgs(1),
 	}
 	encodeTiles.Flags().StringP("output", "o", "", "")
-	encodeTiles.Flags().StringP("encoding", "e", "binary", "encoding (binary, asm)")
+	encodeTiles.Flags().StringP("encoding", "e", "binary", "encoding (binary, asm, indexed)")
 	// encodeTiles.Flags().IntP("add-attr", "a", 0, "add attribute to the tile by OR")
 
 	encodeMap := &cobra.Command{

@@ -1,24 +1,18 @@
 package z80
 
 import (
-	"path"
+	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/bereal/zools/pkg/emu"
-	"github.com/koron-go/z80"
 	"github.com/stretchr/testify/assert"
 )
 
-func resolve(s string) string {
+func run(code string, addr uint16) (*emu.Speccy, error) {
 	_, filename, _, _ := runtime.Caller(0)
-	return path.Clean(path.Join(filename, s))
-}
-
-var srcdir = resolve("../..")
-
-func run(code string, addr uint16) (*z80.CPU, error) {
-	return emu.Run(code, []string{srcdir}, addr)
+	tests := filepath.Dir(filename)
+	return emu.CompileAndRun(code, []string{filepath.Dir(tests), tests}, addr)
 }
 
 func TestMemoryBallocQueueInit(t *testing.T) {
@@ -33,7 +27,7 @@ func TestMemoryBallocQueueInit(t *testing.T) {
 		INCLUDE "memory.z80"
 	`
 
-	cpu, err := run(code, 0x8000)
+	speccy, err := run(code, 0x8000)
 	if !assert.NoError(t, err) {
 		return
 	}
@@ -41,8 +35,8 @@ func TestMemoryBallocQueueInit(t *testing.T) {
 	var i uint16
 	for i = 0; i < 5; i++ {
 		nextAddr := 0xA000 + (i+1)*0x12
-		assert.EqualValues(t, (nextAddr%0x100)+1, cpu.Memory.Get(0xA000+i*0x12))
-		assert.EqualValues(t, nextAddr/0x100, cpu.Memory.Get(0xA000+i*0x12+1))
+		assert.EqualValues(t, (nextAddr%0x100)+1, speccy.CPU.Memory.Get(0xA000+i*0x12))
+		assert.EqualValues(t, nextAddr/0x100, speccy.CPU.Memory.Get(0xA000+i*0x12+1))
 	}
 }
 
@@ -67,12 +61,12 @@ func TestMemoryQueueAlloc(t *testing.T) {
 		INCLUDE "memory.z80"
 	`
 
-	cpu, err := run(code, 0x8000)
+	speccy, err := run(code, 0x8000)
 	if !assert.NoError(t, err) {
 		return
 	}
-	assert.EqualValues(t, 0xA002, cpu.DE.U16())
-	// assert.EqualValues(t, 0xA014, cpu.HL.U16())
+	assert.EqualValues(t, 0xA002, speccy.CPU.DE.U16())
+	// assert.EqualValues(t, 0xA014, speccy.CPU.HL.U16())
 }
 
 func TestMemoryQueueFree(t *testing.T) {
@@ -106,12 +100,12 @@ func TestMemoryQueueFree(t *testing.T) {
 		INCLUDE "memory.z80"
 	`
 
-	cpu, err := run(code, 0x8000)
+	speccy, err := run(code, 0x8000)
 	if !assert.NoError(t, err) {
 		return
 	}
-	assert.EqualValues(t, uint16(0xA014), cpu.DE.U16())
-	assert.EqualValues(t, uint16(0xA014), cpu.HL.U16())
+	assert.EqualValues(t, uint16(0xA014), speccy.CPU.DE.U16())
+	assert.EqualValues(t, uint16(0xA014), speccy.CPU.HL.U16())
 }
 
 func TestMemoryQueueAppend(t *testing.T) {
